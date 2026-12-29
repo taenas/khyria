@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # fb_vault.py — Facebook token acquisition + PHP page-creation runner.
+# Page-creation logic mirrors khyria.py 1:1 (prepare_source / run_php / classify).
 # Deps: requests. Runtime: python 3.10+.
 import os, re, subprocess, tempfile, uuid
 from pathlib import Path
@@ -17,13 +18,10 @@ HEADERS   = {
 PHP_TEMPLATE_PATH = Path(os.environ.get("KHYRIA_PHP", "create-fb-page.php"))
 PHP_BIN = os.environ.get("KHYRIA_PHP_BIN", "php")
 
-_PLACEHOLDER_RE = re.compile(r"<<<([A-Z_]+)>>>")
 
-
-def _find_placeholders(src: str) -> list[str]:
-    return sorted(set(_PLACEHOLDER_RE.findall(src)))
-
-
+# ──────────────────────────────────────────────────────────────────────────────
+# token getter (same auth.login call as yuennix / khyria_token_getter.py)
+# ──────────────────────────────────────────────────────────────────────────────
 def get_fb_token(email: str, password: str) -> dict:
     payload = {
         "email": email,
@@ -71,52 +69,93 @@ def get_fb_token(email: str, password: str) -> dict:
     }
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# PHP patching — verbatim from khyria.py
+# ──────────────────────────────────────────────────────────────────────────────
 def _esc(val: str) -> str:
     return val.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
 
 
-def _prepare_php(src: str, token: str, name: str) -> str:
+def prepare_source(src: str, token: str, name: str) -> str:
+    # strip exit/die that may sit right after var_dump(...)
+    lines = src.splitlines()
+    kept = []
+    prev_dump = False
+    for l in lines:
+        if "var_dump(" in l:
+            l = re.sub(r';\s*(exit|die)\s*(\([^)]*\))?\s*;?', ';', l)
+            l = re.sub(r'\b(exit|die)\s*(\([^)]*\))?\s*;?', '', l)
+            prev_dump = True
+        else:
+            if prev_dump and re.match(r'^\s*(exit|die)\b', l):
+                prev_dump = False
+                continue
+            prev_dump = False
+        kept.append(l)
+    src = "\n".join(kept)
+
     for var, val in (("token", _esc(token)), ("full_name", _esc(name))):
-        pattern = re.compile(r'\$' + var + r'\s*=\s*".*?";')
-        src, n = pattern.subn(f'${var} = "{val}";', src, count=1)
+        p1 = re.compile(r'\$' + var + r'\s*=\s*".*?";')
+        src2, n = p1.subn(lambda m, v=val, k=var: f'${k} = "{v}";', src, count=1)
         if n == 0:
-            pattern2 = re.compile(r"\$" + var + r"\s*=\s*'.*?';")
-            src, n = pattern2.subn(f'${var} = "{val}";', src, count=1)
+            p2 = re.compile(r"\$" + var + r"\s*=\s*'.*?';")
+            src2, n = p2.subn(lambda m, v=val, k=var: f'${k} = "{v}";', src, count=1)
+        src = src2
         if n == 0:
-            raise RuntimeError(f"no ${var} assignment found in PHP template")
+            raise RuntimeError(f"NO ${var.upper()} = LINE FOUND IN PHP")
 
-    fresh_trace = str(uuid.uuid4())
+    # fresh trace id — handles array literal `'client_trace_id' => '...'`
+    # and any leftover placeholder <<<CLIENT_TRACE_ID>>>
+    fresh = str(uuid.uuid4())
     src = re.sub(
-        r"\$postFields\['client_trace_id'\]\s*=\s*'[^']*';",
-        f"$postFields['client_trace_id'] = '{fresh_trace}';",
-        src, count=1,
+        r"'client_trace_id'\s*=>\s*'[^']*'",
+        f"'client_trace_id' => '{fresh}'", src, count=1,
     )
+    src = src.replace("<<<CLIENT_TRACE_ID>>>", fresh)
 
-    holes = _find_placeholders(src)
-    if holes:
-        raise RuntimeError(
-            "PHP template still has unresolved placeholders: " + ", ".join(holes)
-        )
     return src
 
 
-def _extract_toast(out: str) -> str | None:
-    for pat in (
-        r'Toast,\s*\\+"((?:\\.|[^"\\])*?)\\+"',
-        r'Toast,\s*"((?:\\.|[^"\\])*?)"',
-    ):
-        m = re.search(pat, out)
-        if m:
-            return m.group(1).replace('\\"', '"').replace("\\\\", "\\").strip()
+def run_php(php_path: Path, src: str) -> str:
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".php",
+            dir=str(php_path.parent), delete=False,
+        ) as f:
+            f.write(src)
+            tmp = Path(f.name)
+        proc = subprocess.run(
+            [PHP_BIN, str(tmp)], capture_output=True, text=True, timeout=90,
+        )
+        return (proc.stdout or "") + "\n" + (proc.stderr or "")
+    finally:
+        if tmp:
+            try:
+                tmp.unlink()
+            except Exception:
+                pass
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# classification — verbatim from khyria.py
+# ──────────────────────────────────────────────────────────────────────────────
+def extract_toast(out: str):
+    m = re.search(r'Toast,\s*\\+"((?:\\.|[^"\\])*?)\\+"', out)
+    if not m:
+        m = re.search(r'Toast,\s*"((?:\\.|[^"\\])*?)"', out)
+    if m:
+        return m.group(1).replace('\\"', '"').replace("\\\\", "\\").strip()
     return None
 
 
-def classify_php(out: str) -> tuple[str, str]:
+def classify(out: str):
     low = out.lower()
+
     if "malformed access token" in low or '"code":190' in low:
         return "token", "MALFORMED / EXPIRED ACCESS TOKEN (CODE 190)"
 
-    toast = _extract_toast(out)
+    toast = extract_toast(out)
     if toast:
         tl = toast.lower()
         if "can't create" in tl or "cannot create" in tl:
@@ -127,6 +166,9 @@ def classify_php(out: str) -> tuple[str, str]:
             return "failed", toast
         return "unverified", toast
 
+    m = re.search(r"Can't Create Page[^\\\"\n]*", out)
+    if m:
+        return "blocked", m.group(0).strip()
     if "cannot create page" in low:
         return "blocked", "CANNOT CREATE PAGE"
 
@@ -141,52 +183,34 @@ def classify_php(out: str) -> tuple[str, str]:
     if mm:
         return "failed", mm.group(1)[:140]
 
+    if "Page created successfully!" in out:
+        return "unverified", "PHP SUCCESS ECHO (UNRELIABLE — VERIFY IN APP)"
+
     tail = out.strip().splitlines()[-1] if out.strip() else "NO OUTPUT"
     return "unknown", tail[:140]
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# public entry — used by server.py /api/vault/page/step
+# ──────────────────────────────────────────────────────────────────────────────
 def run_create_page(token: str, name: str) -> dict:
     if not PHP_TEMPLATE_PATH.exists():
-        return {
-            "state": "failed",
-            "msg": f"php template not found at {PHP_TEMPLATE_PATH}",
-            "token": token,
-            "name": name,
-        }
+        return {"state": "failed", "msg": f"php template not found at {PHP_TEMPLATE_PATH}"}
 
     try:
-        source = PHP_TEMPLATE_PATH.read_text(encoding="utf-8", errors="ignore")
-        source = _prepare_php(source, token, name)
+        base_src = PHP_TEMPLATE_PATH.read_text(encoding="utf-8", errors="ignore")
     except Exception as e:
-        return {"state": "failed", "msg": f"prepare: {e}", "token": token, "name": name}
+        return {"state": "failed", "msg": f"cannot read php: {e}"}
 
-    tmp = None
     try:
-        with tempfile.NamedTemporaryFile(
-            "w", suffix=".php",
-            dir=str(PHP_TEMPLATE_PATH.parent), delete=False,
-        ) as f:
-            f.write(source)
-            tmp = Path(f.name)
-        proc = subprocess.run(
-            [PHP_BIN, str(tmp)], capture_output=True, text=True, timeout=90,
-        )
-        out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        src = prepare_source(base_src, token, name)
+        out = run_php(PHP_TEMPLATE_PATH, src)
+        state, msg = classify(out)
     except FileNotFoundError:
-        return {"state": "failed", "msg": f"php not found ({PHP_BIN})",
-                "token": token, "name": name}
+        return {"state": "failed", "msg": f"php not found ({PHP_BIN})"}
     except subprocess.TimeoutExpired:
-        return {"state": "failed", "msg": "php timeout (90s)",
-                "token": token, "name": name}
+        return {"state": "failed", "msg": "php timeout (90s)"}
     except Exception as e:
-        return {"state": "failed", "msg": f"{type(e).__name__}: {e}",
-                "token": token, "name": name}
-    finally:
-        if tmp:
-            try:
-                tmp.unlink()
-            except Exception:
-                pass
+        return {"state": "failed", "msg": f"LOCAL: {type(e).__name__}: {e}"}
 
-    state, msg = classify_php(out)
-    return {"state": state, "msg": msg, "token": token, "name": name}
+    return {"state": state, "msg": msg}

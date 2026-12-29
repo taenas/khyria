@@ -1,0 +1,5 @@
+[phases.setup]
+nixPkgs = ["php", "php81Extensions.curl", "php81Extensions.openssl", "php81Extensions.mbstring"]
+
+[start]
+cmd = "python server.py"

@@ -1,10 +1,12 @@
 <?php
 /**
- * Create Facebook Page
+ * Create Facebook Page — KHYRIA
+ * Bloks values from tuberboy/facebook (create-fb-page.php).
+ * $token, $full_name and 'client_trace_id' are patched by fb_vault.py per request.
  **/
 
 $token = "REPLACE_TOKEN_AT_RUNTIME";
-$full_name = "Migo Torez Kobe 2";
+$full_name = "KHYRIA Page";
 
 $postFields = [
     'method' => 'post',
@@ -13,12 +15,12 @@ $postFields = [
     'server_timestamps' => 'true',
     'locale' => 'en_US',
     'purpose' => 'fetch',
-    'fb_api_req_friendly_name' => '<<<FB_API_REQ_FRIENDLY_NAME>>>',
+    'fb_api_req_friendly_name' => 'FbBloksActionRootQuery-com.bloks.www.additional.profile.plus.creation.action.category.submit',
     'fb_api_caller_class' => 'graphservice',
-    'client_doc_id' => '<<<CLIENT_DOC_ID>>>',
-    'variables' => '<<<VARIABLES_JSON>>>',
+    'client_doc_id' => '11994080423068421059028841356',
+    'variables' => '{"params":{"params":"{\\"params\\":\\"{\\\\\\"client_input_params\\\\\\":{\\\\\\"cp_upsell_declined\\\\\\":0,\\\\\\"category_ids\\\\\\":[\\\\\\"2214\\\\\\"],\\\\\\"profile_plus_id\\\\\\":\\\\\\"0\\\\\\",\\\\\\"page_id\\\\\\":\\\\\\"0\\\\\\"},\\\\\\"server_params\\\\\\":{\\\\\\"INTERNAL__latency_qpl_instance_id\\\\\\":40168896100127,\\\\\\"screen\\\\\\":\\\\\\"category\\\\\\",\\\\\\"referrer\\\\\\":\\\\\\"pages_tab_launch_point\\\\\\",\\\\\\"name\\\\\\":\\\\\\"'.$full_name.'\\\\\\",\\\\\\"creation_source\\\\\\":\\\\\\"android\\\\\\",\\\\\\"INTERNAL__latency_qpl_marker_id\\\\\\":36707139,\\\\\\"variant\\\\\\":5}}\\"}","bloks_versioning_id":"c3cc18230235472b54176a5922f9b91d291342c3a276e2644dbdb9760b96deec","app_id":"com.bloks.www.additional.profile.plus.creation.action.category.submit"},"scale":"1.5","nt_context":{"styles_id":"e6c6f61b7a86cdf3fa2eaaffa982fbd1","using_white_navbar":true,"pixel_ratio":1.5,"is_push_on":true,"bloks_version":"c3cc18230235472b54176a5922f9b91d291342c3a276e2644dbdb9760b96deec"}}',
     'fb_api_analytics_tags' => '["GraphServices"]',
-    'client_trace_id' => '<<<CLIENT_TRACE_ID>>>',
+    'client_trace_id' => 'REPLACE_TRACE_ID',
 ];
 
 $ch = curl_init();
@@ -27,14 +29,14 @@ curl_setopt($ch, CURLOPT_NOPROXY, "*");
 curl_setopt($ch, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2_0);
 curl_setopt($ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
 curl_setopt($ch, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
-curl_setopt($ch, CURLOPT_VERBOSE, true);
+curl_setopt($ch, CURLOPT_VERBOSE, false);
 curl_setopt($ch, CURLOPT_ENCODING, "");
 curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, FALSE);
 curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, FALSE);
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
 curl_setopt($ch, CURLOPT_FOLLOWLOCATION, TRUE);
-curl_setopt($ch, CURLOPT_TIMEOUT, 0);
-curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 0);
+curl_setopt($ch, CURLOPT_TIMEOUT, 90);
+curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 30);
 curl_setopt($ch, CURLOPT_COOKIEJAR, "");
 curl_setopt($ch, CURLOPT_COOKIEFILE, "");
 curl_setopt($ch, CURLOPT_HTTPHEADER, [
@@ -52,11 +54,9 @@ curl_setopt($ch, CURLOPT_HTTPHEADER, [
     'x-fb-friendly-name: ' . $postFields['fb_api_req_friendly_name'],
     'x-graphql-client-library: graphservice',
     'x-fb-privacy-context: 364329847234729',
-    'content-encoding: ',
     'x-fb-device-group: 3543',
     'x-tigon-is-retry: False',
     'priority: u=3,i',
-    'accept-encoding: ',
     'x-fb-http-engine: Liger',
     'x-fb-client-ip: True',
     'x-fb-server-cluster: True',
@@ -65,18 +65,14 @@ curl_setopt($ch, CURLOPT_HTTPHEADER, [
 curl_setopt($ch, CURLOPT_POST, TRUE);
 curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($postFields));
 curl_setopt($ch, CURLOPT_URL, "https://graph.facebook.com/graphql");
+
 $response = curl_exec($ch);
+
 if (false === $response) {
     if (curl_errno($ch)) {
         echo 'Curl error: ' . curl_error($ch);
     }
     die("error, curl_exec failed");
 }
-var_dump($response); exit;
-$successRes = json_decode($response)->data->fb_bloks_action;
-if (strpos($successRes, 'Cannot create Page: Y') !== false) {
-    echo "Failed to create page!<br>".$successRes;
-} else {
-    echo "Page created successfully!";
-}
-?>
+
+echo $response;
